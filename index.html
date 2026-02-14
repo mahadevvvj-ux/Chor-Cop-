@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>CHOR & COP: SYNDICATE</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;700&family=Playfair+Display:ital,wght@0,700;1,700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        :root { --slate-900: #0f172a; --amber-500: #f59e0b; --red-600: #dc2626; }
+        body { background-color: var(--slate-900); color: white; font-family: 'Inter', sans-serif; overflow: hidden; touch-action: manipulation; transition: background 0.5s ease; }
+        .serif { font-family: 'Playfair Display', serif; }
+        .mono { font-family: 'JetBrains Mono', monospace; }
+        .glass { background: rgba(255, 255, 255, 0.03); backdrop-filter: blur(12px); border: 1px solid rgba(245, 158, 11, 0.2); }
+        
+        /* Animations */
+        .fade-in { animation: fadeIn 0.8s ease-out forwards; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(15px); } to { opacity: 1; transform: translateY(0); } }
+        
+        .busted-siren { animation: siren 0.6s infinite alternate; }
+        @keyframes siren { from { background: #0f172a; } to { background: #1e293b; box-shadow: inset 0 0 80px rgba(245, 158, 11, 0.2); } }
+        
+        .failed-shake { animation: shake 0.2s ease-in-out infinite; background: #2d0a0a !important; }
+        @keyframes shake { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-6px); } 75% { transform: translateX(6px); } }
+
+        .shuffle-box { perspective: 1000px; height: 180px; width: 130px; position: relative; margin: 0 auto; }
+        .card-layer { position: absolute; width: 100%; height: 100%; border: 2px solid var(--amber-500); border-radius: 15px; background: #1e293b; display: flex; align-items: center; justify-content: center; font-size: 2.5rem; }
+        .layer-1 { animation: swish1 0.8s infinite; }
+        .layer-2 { animation: swish2 0.8s infinite; animation-delay: 0.2s; }
+        @keyframes swish1 { 0%, 100% { transform: rotateY(0deg); } 50% { transform: rotateY(-45deg) translateX(-110px) translateZ(60px); } }
+        @keyframes swish2 { 0%, 100% { transform: rotateY(0deg); } 50% { transform: rotateY(45deg) translateX(110px) translateZ(60px); } }
+
+        .scanline { width: 100%; height: 2px; background: rgba(245, 158, 11, 0.05); position: fixed; z-index: 100; pointer-events: none; animation: scan 4s linear infinite; }
+        @keyframes scan { 0% { top: -10%; } 100% { top: 110%; } }
+    </style>
+</head>
+<body id="mainBody" class="h-screen w-screen flex flex-col items-center justify-center p-6">
+    <div class="scanline"></div>
+    <div id="app" class="w-full max-w-md h-full flex flex-col justify-between py-8"></div>
+
+    <script>
+        const state = {
+            stage: 'opening',
+            players: [],
+            currentPlayerIndex: 0,
+            timer: 60,
+            totalRounds: 5,
+            roundCount: 1,
+            heatMap: {},
+            safeCode: null,
+            accusationId: null,
+            showSettings: false
+        };
+
+        const ROLE_DETAILS = {
+            CHOR: { title: 'THE PHANTOM', label: 'Chor', icon: '👤', color: 'text-red-500', dossier: 'Infiltrate the system. Lie about your role.', winVal: 600 },
+            COP: { title: 'THE ENFORCER', label: 'Cop', icon: '👮‍♂️', color: 'text-blue-500', dossier: 'Identify the Chor or the Syndicate falls.', winVal: 500 },
+            KING: { title: 'THE ARCHITECT', label: 'King', icon: '👑', color: 'text-amber-500', dossier: 'Elite status. High reward if the law wins.', winVal: 1500 },
+            QUEEN: { title: 'THE SPYMASTER', label: 'Queen', icon: '💃', color: 'text-purple-500', dossier: 'Guide the hunt from the shadows.', winVal: 1000 },
+            CITIZEN: { title: 'THE AGENT', label: 'Citizen', icon: '🕶️', color: 'text-slate-400', dossier: 'Protect the elite. Blend in.', winVal: 80 }
+        };
+
+        const render = () => {
+            const container = document.getElementById('app');
+            const body = document.getElementById('mainBody');
+            container.innerHTML = '';
+            body.className = "h-screen w-screen flex flex-col items-center justify-center p-6 transition-all duration-500";
+
+            if (state.showSettings) {
+                container.innerHTML = `
+                    <div class="text-center mb-8 fade-in"><h2 class="serif text-3xl text-amber-500 italic">Settings</h2></div>
+                    <div class="glass p-8 rounded-3xl space-y-8 fade-in">
+                        <div>
+                            <p class="mono text-[10px] mb-4 opacity-50 tracking-widest text-center">TOTAL ROUNDS</p>
+                            <div class="flex items-center justify-between bg-white/5 p-4 rounded-2xl border border-white/10">
+                                <button onclick="adjustRounds(-1)" class="text-3xl text-amber-500 px-4">-</button>
+                                <span class="text-4xl mono font-black">${state.totalRounds}</span>
+                                <button onclick="adjustRounds(1)" class="text-3xl text-amber-500 px-4">+</button>
+                            </div>
+                        </div>
+                    </div>
+                    <button onclick="toggleSettings()" class="w-full py-5 bg-amber-500 text-slate-900 font-black rounded-2xl uppercase tracking-widest fade-in">Save Protocol</button>
+                `;
+                return;
+            }
+
+            switch(state.stage) {
+                case 'opening':
+                    container.innerHTML = `
+                        <div class="flex flex-col items-center justify-center h-full text-center fade-in">
+                            <h1 class="serif text-7xl italic text-amber-500 mb-2">Chor & Cop</h1>
+                            <p class="mono text-xs tracking-[0.3em] opacity-40 mb-12 uppercase">Syndicate Edition</p>
+                            <button onclick="state.stage='entry';render();" class="px-12 py-4 rounded-full border border-amber-500 text-amber-500 mono font-bold tracking-widest active:scale-95 transition-all">ENTER SYSTEM</button>
+                        </div>
+                    `;
+                    break;
+
+                case 'entry':
+                    container.innerHTML = `
+                        <div class="flex flex-col h-full justify-between fade-in">
+                            <div class="flex justify-between items-start">
+                                <div><h2 class="serif text-4xl text-amber-500 italic">Recruit Agents</h2><p class="mono text-[10px] opacity-40 uppercase">4-8 Players</p></div>
+                                <button onclick="toggleSettings()" class="p-3 glass rounded-2xl">⚙️</button>
+                            </div>
+                            <div class="glass p-6 rounded-[2rem]">
+                                <input id="pName" type="text" placeholder="AGENT NAME" class="w-full bg-transparent border-b border-amber-500/30 py-4 mb-4 outline-none text-xl mono text-center uppercase focus:border-amber-500">
+                                <button onclick="addPlayer()" class="w-full py-4 bg-amber-500 text-slate-900 font-black rounded-xl">RECRUIT</button>
+                                <div id="nameList" class="mt-6 flex flex-wrap gap-2 justify-center"></div>
+                            </div>
+                            <button onclick="startGame()" class="w-full py-5 border border-amber-500 text-amber-500 rounded-2xl uppercase font-bold">Initialise Hub</button>
+                        </div>
+                    `;
+                    updateNameList();
+                    break;
+
+                case 'lobby':
+                    container.innerHTML = `
+                        <div class="text-center mb-4 fade-in"><h2 class="serif text-3xl text-amber-500">Standings</h2><p class="mono text-[10px] opacity-40 uppercase">Round ${state.roundCount} / ${state.totalRounds}</p></div>
+                        <div class="glass rounded-3xl overflow-hidden mb-6 fade-in h-3/5 overflow-y-auto">
+                            ${state.players.sort((a,b) => b.score - a.score).map((p, i) => `
+                                <div class="flex justify-between p-5 border-b border-white/5 ${i === 0 ? 'bg-amber-500/10' : ''}">
+                                    <div class="flex gap-4"><span class="mono opacity-30">#${i+1}</span><span class="font-bold uppercase">${p.name}</span></div>
+                                    <span class="mono text-amber-500 font-bold">${p.score}</span>
+                                </div>
+                            `).join('')}
+                        </div>
+                        <button onclick="triggerShuffle()" class="w-full py-5 bg-amber-500 text-slate-900 font-black rounded-2xl fade-in">SHUFFLE ROLES</button>
+                    `;
+                    break;
+
+                case 'shuffle':
+                    container.innerHTML = `
+                        <div class="flex flex-col items-center justify-center h-full">
+                            <div class="shuffle-box mb-8"><div class="card-layer layer-1">🕵️</div><div class="card-layer layer-2">🎭</div></div>
+                            <h2 class="mono text-xl text-amber-500 animate-pulse uppercase tracking-[0.5em]">Syncing...</h2>
+                        </div>
+                    `;
+                    setTimeout(() => { state.stage = 'reveal'; render(); }, 2500);
+                    break;
+
+                case 'reveal':
+                    const p = state.players[state.currentPlayerIndex];
+                    const details = ROLE_DETAILS[p.role];
+                    container.innerHTML = `
+                        <div class="text-center mb-4 fade-in"><h2 class="serif text-2xl text-amber-500 italic">${p.name}</h2></div>
+                        <div class="glass h-full rounded-[3rem] flex flex-col items-center justify-center p-8 relative overflow-hidden fade-in" id="revealCard">
+                            <div id="hiddenText" class="text-center">
+                                <div id="fingerprint" class="w-24 h-24 border-2 border-amber-500/30 rounded-full flex items-center justify-center mx-auto mb-4 cursor-pointer">👆</div>
+                                <p class="mono text-[10px] uppercase opacity-50">Hold Finger Here</p>
+                            </div>
+                            <div id="roleText" class="hidden text-center opacity-0 transition-all duration-700">
+                                <div class="text-7xl mb-4">${details.icon}</div>
+                                <h3 class="mono text-[10px] tracking-[0.3em] opacity-40 mb-2 uppercase">${details.title}</h3>
+                                <h4 class="serif text-5xl font-bold mb-4 ${details.color}">${details.label}</h4>
+                                <p class="text-sm opacity-70 italic leading-relaxed mb-6">"${details.dossier}"</p>
+                                ${p.role === 'CHOR' ? `<div class="bg-red-500/10 text-red-500 p-2 mono text-xs border border-red-500/30">SECRET CODE: ${state.safeCode}</div>` : ''}
+                            </div>
+                        </div>
+                        <button id="nextBtn" onclick="nextReveal()" class="invisible w-full py-4 mt-4 border border-amber-500 text-amber-500 rounded-xl uppercase font-black">Identity Noted</button>
+                    `;
+                    setupHoldInteraction();
+                    break;
+
+                case 'discussion':
+                    container.innerHTML = `
+                        <div class="flex justify-between items-center mb-6 fade-in"><h2 class="serif text-3xl text-amber-500 italic">Discussion</h2><div id="timerDisplay" class="text-4xl mono font-bold">:${state.timer}</div></div>
+                        <div class="grid grid-cols-2 gap-3 h-3/5 overflow-y-auto fade-in">
+                            ${state.players.map(p => `<div onclick="toggleHeat('${p.name}')" class="glass p-5 rounded-2xl transition-all ${state.heatMap[p.name] ? 'border-amber-500 bg-amber-500/10' : ''}"><span class="mono text-[10px] uppercase font-bold opacity-40">${p.name}</span><div class="flex mt-2 gap-1">${'☝️'.repeat(state.heatMap[p.name] || 0)}</div></div>`).join('')}
+                        </div>
+                        <button onclick="state.stage='arrest';render();" class="w-full py-5 bg-amber-500 text-slate-900 font-black rounded-2xl uppercase mt-4">Initiate Arrest</button>
+                    `;
+                    break;
+
+                case 'arrest':
+                    container.innerHTML = `
+                        <div class="text-center mb-8 fade-in"><h2 class="serif text-4xl text-amber-500 italic uppercase">The Bust</h2><p class="mono text-[10px] opacity-40">Police: Pick the Suspect</p></div>
+                        <div class="space-y-3 fade-in">
+                            ${state.players.filter(p => p.role !== 'COP').map(p => `<button onclick="accuse('${p.name}')" class="w-full glass p-5 text-left rounded-2xl uppercase font-black tracking-widest">${p.name}</button>`).join('')}
+                        </div>
+                    `;
+                    break;
+
+                case 'verdict':
+                    const trueChor = state.players.find(p => p.role === 'CHOR');
+                    const isBusted = state.accusationId === trueChor.name;
+                    
+                    if(isBusted) {
+                        body.classList.add('busted-siren');
+                        confetti({ particleCount: 250, colors: ['#f59e0b', '#ffffff'], origin: { y: 0.7 } });
+                    } else {
+                        body.classList.add('failed-shake');
+                    }
+
+                    container.innerHTML = `
+                        <div class="text-center flex flex-col justify-center h-full fade-in">
+                            <h1 class="serif text-8xl ${isBusted ? 'text-amber-500' : 'text-red-600'} italic mb-8">${isBusted ? 'BUSTED' : 'FAIL'}</h1>
+                            <div class="glass p-10 rounded-[3rem] border-2 ${isBusted ? 'border-amber-500' : 'border-red-600'}">
+                                <p class="mono text-[10px] opacity-40 uppercase mb-4">The Real Chor was</p>
+                                <p class="text-5xl text-amber-500 font-black uppercase">${trueChor.name}</p>
+                            </div>
+                            <button onclick="endRound()" class="mt-12 w-full py-6 bg-white text-slate-900 font-black rounded-2xl uppercase tracking-[0.2em]">Continue Operation</button>
+                        </div>
+                    `;
+                    break;
+
+                case 'final':
+                    const winner = state.players.sort((a,b) => b.score - a.score)[0];
+                    confetti({ particleCount: 500, spread: 90 });
+                    container.innerHTML = `
+                        <div class="text-center flex flex-col justify-center h-full fade-in">
+                            <p class="mono text-amber-500 tracking-[0.4em] mb-4">SYNDICATE PRIME</p>
+                            <h1 class="serif text-6xl italic text-white mb-10">${winner.name}</h1>
+                            <div class="glass p-6 rounded-3xl mb-10">
+                                <p class="mono text-[10px] opacity-40 mb-6 uppercase">Revenue Report</p>
+                                ${state.players.sort((a,b) => b.score - a.score).map(p => `<div class="flex justify-between mb-3 mono text-sm font-bold border-b border-white/5 pb-2"><span>${p.name}</span><span class="text-amber-500">${p.score}</span></div>`).join('')}
+                            </div>
+                            <button onclick="location.reload()" class="w-full py-5 bg-amber-500 text-slate-900 font-black rounded-2xl uppercase">Reset System</button>
+                        </div>
+                    `;
+                    break;
+            }
+        };
+
+        const addPlayer = () => { 
+            const input = document.getElementById('pName'); 
+            const name = input.value.trim().toUpperCase(); 
+            if(name && state.players.length < 8) { 
+                if(state.players.find(p => p.name === name)) return alert("NAME TAKEN"); 
+                state.players.push({ name, score: 0, role: '' }); 
+                input.value = ''; 
+                updateNameList(); 
+            } 
+        };
+        const updateNameList = () => { const list = document.getElementById('nameList'); if(list) list.innerHTML = state.players.map(p => `<span class="px-3 py-1 bg-amber-500/10 border border-amber-500/30 rounded-lg text-[10px] text-amber-500 mono">${p.name}</span>`).join(''); };
+        const startGame = () => { if(state.players.length >= 4) { state.stage = 'lobby'; render(); } else { alert("4 AGENTS MINIMUM."); } };
+        const triggerShuffle = () => {
+            state.safeCode = Math.floor(1000 + Math.random() * 9000);
+            let roles = ['CHOR', 'COP', 'KING', 'QUEEN'];
+            while(roles.length < state.players.length) roles.push('CITIZEN');
+            roles = roles.sort(() => Math.random() - 0.5);
+            state.players.forEach((p, i) => p.role = roles[i]);
+            state.stage = 'shuffle'; render();
+        };
+        const setupHoldInteraction = () => {
+            const finger = document.getElementById('fingerprint'), hidden = document.getElementById('hiddenText'), role = document.getElementById('roleText'), next = document.getElementById('nextBtn');
+            let timer;
+            const start = (e) => { e.preventDefault(); timer = setTimeout(() => { hidden.classList.add('hidden'); role.classList.remove('hidden'); setTimeout(() => role.style.opacity = '1', 50); next.classList.remove('invisible'); }, 1500); };
+            const end = () => clearTimeout(timer);
+            finger.addEventListener('touchstart', start); finger.addEventListener('touchend', end);
+            finger.addEventListener('mousedown', start); finger.addEventListener('mouseup', end);
+        };
+        const nextReveal = () => { if(state.currentPlayerIndex < state.players.length - 1) { state.currentPlayerIndex++; render(); } else { state.stage = 'discussion'; startTimer(); render(); } };
+        const startTimer = () => { state.timer = 60; const clock = setInterval(() => { state.timer--; const d = document.getElementById('timerDisplay'); if(d) d.innerText = `:${state.timer}`; if(state.timer <= 0 || state.stage !== 'discussion') clearInterval(clock); }, 1000); };
+        const toggleHeat = (name) => { state.heatMap[name] = (state.heatMap[name] || 0) + 1; render(); };
+        const accuse = (name) => { state.accusationId = name; state.stage = 'verdict'; calculateScores(); render(); };
+        
+        const calculateScores = () => {
+            const isBusted = state.players.find(p => p.name === state.accusationId).role === 'CHOR';
+            state.players.forEach(p => {
+                let roundScore = 0;
+                if(isBusted) {
+                    // Law Wins
+                    if(['COP', 'KING', 'QUEEN', 'CITIZEN'].includes(p.role)) {
+                        roundScore = ROLE_DETAILS[p.role].winVal;
+                    }
+                } else {
+                    // Chor Wins
+                    if(p.role === 'CHOR') roundScore = ROLE_DETAILS.CHOR.winVal;
+                }
+                p.score += roundScore;
+            });
+        };
+
+        const endRound = () => {
+            if(state.roundCount >= state.totalRounds) state.stage = 'final';
+            else { state.roundCount++; state.currentPlayerIndex = 0; state.heatMap = {}; state.stage = 'lobby'; }
+            render();
+        };
+
+        const adjustRounds = (val) => { state.totalRounds = Math.max(1, Math.min(12, state.totalRounds + val)); render(); };
+        const toggleSettings = () => { state.showSettings = !state.showSettings; render(); };
+
+        render();
+    </script>
+</body>
+</html>
